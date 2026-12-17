@@ -1,8 +1,8 @@
 // Where finished runs go and where the leaderboards come from.
 //
-// A run is { id, surgery, rules, player: 'human' | 'agent', username, model, score, health,
-// seconds, outcome, at }. With a score service set in src/config.js they are shared by everyone;
-// without one, or when it cannot be reached, they are kept in this browser.
+// A run is { id, surgery, rules, player: 'human' | 'agent', github_id, github_login, github_name,
+// avatar_url, model, score, health, seconds, outcome, at }. Identity is derived server-side from
+// the signed-in GitHub session cookie or a scoped agent run token—never trusted from client input.
 
 import { SCORES } from '../config.js';
 import { RULES } from './score.js';
@@ -63,13 +63,27 @@ export async function leaderboard(surgery, player = 'both') {
 /**
  * Put a run on the leaderboard. `evidence` (the tool log and the bone that was removed) goes with
  * it, so that a score can be checked or worked out again later. Returns the row as stored.
+ *
+ * Authentication:
+ * - Human runs (and agents inside a signed-in browser) use the same-origin HttpOnly session cookie
+ *   plus `X-CSRF-Token`.
+ * - Agents in an isolated browser pass their short-lived scoped `agentToken` via `Authorization: Bearer`.
+ * In both cases the server derives `github_id` / `github_login` from the verified credential rather
+ * than accepting a self-reported username.
  */
-export async function submit(run, evidence) {
+export async function submit(run, evidence, { csrf = '', agentToken = '' } = {}) {
   if (!shared) return keep(run, evidence);
-  const res = await fetch(`${SCORES}/runs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...run, evidence: await pack(evidence) }),
-  });
+  // Strip display-only identity fields before sending to the backend; the server stamps them.
+  const { github_id, github_login, github_name, avatar_url, ...payload } = run;
+  const headers = { 'Content-Type': 'application/json' };
+  const opts = { method: 'POST', headers, body: JSON.stringify({ ...payload, evidence: await pack(evidence) }) };
+  if (agentToken) {
+    headers.Authorization = `Bearer ${agentToken}`;
+  } else {
+    opts.credentials = 'same-origin';
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
+  const res = await fetch(`${SCORES}/runs`, opts);
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `The leaderboard answered ${res.status}`);
   return res.json();
 }

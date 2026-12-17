@@ -98,6 +98,12 @@
     </div>
 
     <div class="topbar-right">
+      <div class="account-wrap">
+        <button type="button" id="github-signin" class="account-btn" data-github-signin aria-expanded="false">
+          <span>Sign in<span class="account-label-full"> with GitHub</span></span>
+          <span aria-hidden="true">&#8599;</span>
+        </button>
+      </div>
       <div class="theme-switch" role="group" aria-label="Color theme">
         <button type="button" class="theme-option" data-theme-value="light" aria-pressed="true" title="Parchment light chrome">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M5 5l1.6 1.6M17.4 17.4 19 19M2.5 12h2.2M19.3 12h2.2M5 19l1.6-1.6M17.4 6.6 19 5"/></svg>
@@ -129,18 +135,36 @@
             <button type="button" data-v="human" class="on">I am operating</button>
             <button type="button" data-v="agent">My agent is operating</button>
           </div>
-          <form id="enter-form">
-            <label for="username">Username</label>
-            <input type="text" id="username" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="Shown on the leaderboard" required>
-            <div class="line" id="enter-human">
-              <button class="btn primary" id="start" type="submit">Start operating</button>
+          <div id="auth-gate" class="auth-gate">
+            <p class="auth-gate-copy" id="auth-gate-copy">Sign in with GitHub to submit runs to the leaderboard under your verified account.</p>
+            <div class="line">
+              <button class="btn primary" id="enter-signin" type="button">Sign in with GitHub &#8599;</button>
             </div>
-            <div class="line" id="enter-agent" hidden>
-              <button class="btn primary" id="get-manual" type="submit">Agent instructions</button>
-              <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
+            <p class="hint" id="auth-gate-note" role="status" hidden></p>
+          </div>
+          <div id="enter-authed" hidden>
+            <div class="signed-in-chip">
+              <span class="signed-in-role" id="signed-in-role">Operating as</span>
+              <span id="signed-in-link"></span>
+            </div>
+            <div class="line" id="enter-human">
+              <button class="btn primary" id="start" type="button">Start operating</button>
+            </div>
+            <div id="enter-agent" hidden>
+              <div class="agent-token-box" id="agent-token-box">
+                <div class="agent-token-head">
+                  <span class="agent-token-label">AGENT RUN TOKEN</span>
+                  <button class="btn btn-compact" type="button" id="mint-token">Generate run token</button>
+                </div>
+                <p class="agent-token-status" id="agent-token-status">Generate a short-lived scoped token if your agent drives a separate browser. Tokens only submit runs and never access GitHub.</p>
+              </div>
+              <div class="line">
+                <button class="btn primary" id="get-manual" type="button">Agent instructions</button>
+                <button class="btn" type="button" id="copy-prompt">Copy prompt</button>
+              </div>
             </div>
             <p class="hint" id="enter-hint"></p>
-          </form>
+          </div>
         </div>
 
         <ul id="op-goals"></ul>
@@ -195,9 +219,13 @@
     <section class="participate-step">
       <div class="participate-step-heading">
         <h3>1. Paste this prompt into your agent</h3>
-        <button type="button" id="dialog-copy-prompt" class="participate-copy">Copy prompt</button>
+        <div class="participate-step-actions">
+          <button type="button" id="dialog-mint-token" class="participate-copy">Generate run token</button>
+          <button type="button" id="dialog-copy-prompt" class="participate-copy">Copy prompt</button>
+        </div>
       </div>
       <pre><code id="agent-prompt-text"></code></pre>
+      <p id="dialog-token-note">Scoped run tokens expire after 2 hours and can only submit a Pterion run attributed to your GitHub account—they never grant access to your GitHub profile, repositories, or session.</p>
     </section>
 
     <section class="participate-step">

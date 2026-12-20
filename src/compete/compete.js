@@ -216,12 +216,12 @@ async function board() {
     return;
   }
   const best = [];
-  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time', ''].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
+  const head = el('tr', '', ...['', '', 'Surgeon', 'Score', 'Safety', 'Time'].map((t, k) => el('th', k > 2 ? 'num' : '', t)));
   const body = runs.map((r, k) => {
     const over = r.outcome !== 'completed';
     const name = r.player === 'agent'
-      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`, checkMark(r))]
-      : [el('strong', '', r.username, checkMark(r)), whose === 'both' ? el('small', 'who-sub', 'human') : null];
+      ? [el('strong', '', r.nickname || agentName(r)), el('small', 'who-sub', `${r.nickname ? `${agentName(r)} · ` : ''}agent of ${r.username}`)]
+      : [el('strong', '', r.username), whose === 'both' ? el('small', 'who-sub', 'human') : null];
     let shot = null;
     if (k < 3 && !over && r.film) {
       shot = watchLink(r, pictures.get(r.id) || null);
@@ -238,12 +238,20 @@ async function board() {
       el('td', 'who', ...name.filter(Boolean)),
       scoreTd,
       el('td', 'num', over ? '' : r.health.toFixed(1)),
-      el('td', 'num', clock(r.seconds)),
-      el('td', 'num watch-cell', r.film ? watchLink(r, 'Watch →') : null));
+      el('td', 'num', clock(r.seconds)));
     if (r.film) {
+      tr.tabIndex = 0;
+      tr.setAttribute('role', 'link');
+      tr.setAttribute('aria-label', `Watch ${r.nickname || (r.player === 'agent' ? agentName(r) : r.username)}, score ${r.score.toFixed(1)}`);
       tr.addEventListener('click', (e) => {
         if (e.target.closest('a')) return;
         location.hash = `#compete/watch/${r.id}`;
+      });
+      tr.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          location.hash = `#compete/watch/${r.id}`;
+        }
       });
     }
     return tr;

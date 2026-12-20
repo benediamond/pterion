@@ -148,7 +148,7 @@ body:not(.watching) #player { display: none; }
 #board tbody tr.watchable { cursor: pointer; }
 #board tbody tr:hover td { background: var(--row-hover); }
 #board tbody tr:hover td:first-child, #board tbody tr.mine td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-#board tbody tr:hover td.who strong, #board tbody tr:hover td.watch-cell a { color: var(--accent); }
+#board tbody tr:hover td.who strong { color: var(--accent); }
 #board tbody tr.mine td { background: var(--accent-tint); }
 #board tbody tr.mine:hover td { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 
@@ -169,8 +169,6 @@ body:not(.watching) #player { display: none; }
   position: absolute; right: var(--cell-x); bottom: var(--cell-y);
   white-space: nowrap; color: var(--danger); font: 500 11.5px/1.45 var(--sans);
 }
-#board td.watch-cell a { color: var(--ink-secondary); text-decoration: none; font: 500 11.5px/19.5px var(--mono); transition: color 0.12s; }
-#board td.watch-cell a:hover { text-decoration: underline; }
 #board .empty { padding: 28px 18px; color: var(--muted); line-height: 1.5; margin: 0; }
 #board-note:not([hidden]) { margin-top: 10px; color: var(--muted); }
 
@@ -377,7 +375,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 @media (max-width: 680px) {
   #ops, #me-ops { grid-template-columns: 1fr; gap: 7px; }
   .shot { width: 54px; }
-  #board tr:has(.shot) td.watch-cell a { display: none; }
 }
 @media (max-width: 600px) {
   .agent-dialog-body, .verdict-card { padding: 18px 18px 22px; }
@@ -387,7 +384,7 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
 @media (max-width: 560px) {
   #board table { --cell-y: 8px; --cell-x: 6px; }
   #board td.rank-cell { width: 22px; }
-  #board table tr > :nth-child(5), #board td.watch-cell, #board th:last-child { display: none; }
+  #board table tr > :nth-child(5) { display: none; }
 }
 
 /* ---------- accounts: the corner button, check marks, the username dialog, My Account ---------- */
@@ -414,7 +411,6 @@ body.watching #hud-op { max-width: 460px; overflow: hidden; text-overflow: ellip
   font: 700 9.5px/1 var(--sans); flex: none;
 }
 .tick-inline { margin: 0 1px; }
-#board td.who small .tick { margin-left: 2px; }
 
 .signed-as {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;

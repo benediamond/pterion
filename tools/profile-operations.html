@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pterion operation preview benchmark</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 14px system-ui; background: #f5f3ec; color: #242424; }
+  header { padding: 12px 16px; border-bottom: 1px solid #ccc; }
+  button { font: inherit; padding: 7px 12px; margin-right: 8px; }
+  p { margin: 8px 0 0; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, 40%); min-height: 0; }
+  iframe { width: 100%; height: 100%; border: 0; }
+  pre { margin: 0; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+</style>
+<header>
+  <button id="measure" disabled>Measure operation switches</button><button id="reload">Reload specimen</button>
+  <span id="status" role="status">Loading anatomy and initial preview…</span>
+  <p>Real Compete tab clicks; first and repeat temporal lobectomy against the other approaches. Reload for a fresh page. No operating run is started.</p>
+</header>
+<main><iframe id="specimen" title="Pterion operation benchmark specimen"></iframe><pre id="output">Waiting for the initial preview and background anatomy work to settle.</pre></main>
+<script type="module">
+const frame = document.querySelector('#specimen'), measure = document.querySelector('#measure');
+const reload = document.querySelector('#reload'), status = document.querySelector('#status'), output = document.querySelector('#output');
+const sequence = ['temporal-lobectomy', 'pterional', 'temporal-lobectomy', 'orbitozygomatic', 'temporal-lobectomy', 'far-lateral', 'temporal-lobectomy', 'pterional'];
+const quietMs = 750, timeoutMs = 60000;
+let atlas, session, pageRun = 0, bootstrap, running = false;
+const now = () => performance.now();
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const show = result => { window.operationProfile = result; output.textContent = JSON.stringify(result, null, 2); };
+const selected = () => frame.contentDocument.querySelector('#ops [aria-selected="true"]')?.dataset.id;
+const programCount = () => atlas.renderer.info.programs.length;
+const tab = id => frame.contentDocument.querySelector(`#ops button[data-id="${id}"]`);
+
+function instrument() {
+  const win = frame.contentWindow, gl = atlas.renderer.getContext();
+  const saved = [], wrapped = new WeakMap(), stack = [];
+  let sample = null, pending = 0, lastWork = now(), lastDraw = 0, draws = 0, scenes = 0, restored = false;
+  function patch(object, name, make) {
+    if (!object || typeof object[name] !== 'function') return;
+    let names = wrapped.get(object);
+    if (!names) wrapped.set(object, names = new Set());
+    if (names.has(name)) return;
+    const descriptor = Object.getOwnPropertyDescriptor(object, name), original = object[name];
+    Object.defineProperty(object, name, { configurable: true, writable: true, value: make(original) });
+    names.add(name);
+    saved.push(() => descriptor ? Object.defineProperty(object, name, descriptor) : delete object[name]);
+  }
+  function call(name, original, receiver, args, scope, isGL = false) {
+    const start = now(), owner = sample;
+    const parent = stack.at(-1), phase = scope || parent?.phase || 'background';
+    const entry = { children: 0, phase };
+    if (owner) stack.push(entry);
+    try { return Reflect.apply(original, receiver, args); }
+    finally {
+      const end = now(), ms = end - start;
+      if (!isGL) lastWork = end;
+      if (name === 'session.draw') { draws++; lastDraw = end; }
+      if (name === 'session.setScene') scenes++;
+      if (owner) {
+        stack.pop();
+        if (parent) parent.children += ms;
+        const group = owner.scopes[phase] ||= { cpu: {}, gl: {} };
+        const stats = isGL ? group.gl : group.cpu;
+        const stat = stats[name] ||= { calls: 0, totalMs: 0, selfMs: 0, maxMs: 0 };
+        stat.calls++; stat.totalMs += ms; stat.selfMs += Math.max(0, ms - entry.children); stat.maxMs = Math.max(stat.maxMs, ms);
+        if (name === 'session.setScene' || name === 'atlas.openPreview' || (name === 'session.draw' && ms >= 16)) {
+          if (owner.slowCalls.length < 100) owner.slowCalls.push({ name, startMs: start - owner.started, ms });
+        }
+        if (name === 'session.draw') {
+          owner.firstDrawStartMs ??= start - owner.started;
+          owner.lastDrawEndMs = end - owner.started;
+        }
+      }
+    }
+  }
+  function method(object, name, label, scope) {
+    patch(object, name, original => function(...args) { return call(label, original, this, args, scope); });
+  }
+  function capture(value) {
+    session = value;
+    for (const name of ['setScene', 'draw', 'close']) method(value, name, `session.${name}`, name);
+  }
+  function objects() {
+    for (const name of ['apply', 'ready', 'clear', 'trim', 'redraw']) method(atlas.coag, name, `coag.${name}`);
+    for (const key of ['grid', 'brainGrid']) {
+      for (const name of ['showSolid', 'setBones']) method(atlas[key], name, `${key}.${name}`);
+    }
+    for (const key of ['carve', 'torn', 'resect', 'pial']) {
+      for (const name of ['restore', 'clear', 'upload', 'uploadSolid', 'flush', 'goLive']) method(atlas[key], name, `${key}.${name}`);
+    }
+    for (const name of ['sync', 'follow', 'show']) method(atlas.duraEdge, name, `duraEdge.${name}`);
+  }
+  patch(atlas, 'openPreview', original => function(...args) {
+    objects();
+    const value = call('atlas.openPreview', original, this, args, 'openPreview');
+    capture(value);
+    return value;
+  });
+  if (session) capture(session);
+  for (const name of ['renderNow', 'syncCarve', 'refreshVisibility']) method(atlas, name, `atlas.${name}`);
+  method(atlas.renderer, 'render', 'renderer.render');
+  for (const name of ['createProgram', 'compileShader', 'linkProgram', 'getProgramParameter', 'getShaderParameter', 'getUniformLocation', 'getActiveUniform', 'getActiveAttrib', 'texImage3D', 'texSubImage3D', 'bufferData', 'bufferSubData']) {
+    patch(gl, name, original => function(...args) { return call(name, original, this, args, null, true); });
+  }
+  // Observe only existing anatomy fetches; preserve the original promise and response.
+  patch(win, 'fetch', original => function(...args) {
+    const url = new URL(typeof args[0] === 'string' ? args[0] : args[0].url, win.location.href);
+    const anatomy = url.origin === win.location.origin && /\/data\/compete\//.test(url.pathname);
+    const promise = Reflect.apply(original, this, args);
+    if (anatomy) {
+      pending++;
+      const complete = () => { pending--; lastWork = now(); };
+      promise.then(complete, complete);
+    }
+    return promise;
+  });
+  objects();
+  return {
+    objects,
+    get draws() { return draws; }, get scenes() { return scenes; },
+    begin(value) { sample = value; }, end() { sample = null; },
+    async settled(id, afterDraws, afterScenes = -1) {
+      const start = now();
+      while (now() - start < timeoutMs) {
+        const doc = win.document, canvas = doc.querySelector('#approach-canvas');
+        if (doc.body.dataset.screen !== 'compete') throw new Error('The specimen left the Compete lobby.');
+        if (selected() === id && canvas?.classList.contains('on') && draws > afterDraws && scenes > afterScenes
+          && pending === 0 && now() - Math.max(lastWork, lastDraw) >= quietMs) return;
+        await delay(50);
+      }
+      throw new Error(`Preview did not settle within ${timeoutMs / 1000}s: ${id}; draws=${draws}, scenes=${scenes}, pending=${pending}.`);
+    },
+    restore() {
+      if (restored) return;
+      restored = true; sample = null;
+      for (const undo of saved.reverse()) undo();
+    },
+  };
+}
+
+frame.addEventListener('load', async () => {
+  if (running) return;
+  measure.disabled = true;
+  session = null;
+  let profiler;
+  try {
+    atlas = frame.contentWindow.atlas;
+    if (!atlas) throw new Error('The same-origin page did not expose window.atlas. Serve the repository over HTTP.');
+    profiler = instrument();
+    await atlas.ready;
+    profiler.objects();
+    bootstrap = { reopenedInitialPreview: false, quietMs };
+    // A cached page can create its session before iframe load fires. Reopen via the
+    // existing route, without training or operation actions, to capture that session.
+    if (!session && frame.contentDocument.querySelector('#approach-canvas')?.classList.contains('on')) {
+      bootstrap.reopenedInitialPreview = true;
+      frame.contentWindow.location.hash = '#';
+      await delay(50);
+      frame.contentWindow.location.hash = '#compete/pterional';
+    }
+    await profiler.settled('pterional', 0);
+    pageRun = 0;
+    bootstrap.coagulationTreeReady = !!atlas.coag.tree;
+    bootstrap.programs = programCount();
+    status.textContent = 'Ready — initial Pterional preview and anatomy work settled.';
+    show({ ready: true, bootstrap, sequence });
+    measure.disabled = false;
+  } catch (error) { status.textContent = 'Loading failed'; show({ error: String(error) }); }
+  finally { profiler?.restore(); }
+});
+reload.onclick = () => {
+  measure.disabled = true;
+  status.textContent = 'Reloading anatomy…';
+  frame.contentWindow.location.reload();
+};
+
+measure.onclick = async () => {
+  if (running) return;
+  running = true;
+  measure.disabled = reload.disabled = true;
+  frame.style.pointerEvents = 'none';
+  const win = frame.contentWindow, gl = atlas.renderer.getContext(), initial = selected();
+  const result = { url: win.location.href, pageRun: ++pageRun, userAgent: navigator.userAgent, bootstrap,
+    canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight], dpr: atlas.renderer.getPixelRatio(),
+    reducedMotion: win.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    notes: ['All times are milliseconds; CPU totalMs is inclusive, selfMs subtracts wrapped children only.',
+      'draw includes synchronous GPU/driver waits; no explicit GPU finish is inserted.',
+      'settledMs includes animation and a 750ms quiet window; lastDrawEndMs excludes that window.',
+      'background includes ordinary rendering and existing idle prewarming outside session methods.',
+      'Only public object calls are wrapped; lexical calls to atlas exports are not intercepted.',
+      'Reload for first temporal use. Driver and HTTP caches can survive reload. This is not an FPS benchmark.'],
+    samples: [] };
+  let profiler, raf = 0, frameAt = now(), activeSample = null;
+  function heartbeat() {
+    const end = now();
+    if (activeSample) {
+      const gap = end - frameAt;
+      activeSample.maxFrameGapMs = Math.max(activeSample.maxFrameGapMs, gap);
+      if (gap >= 50) activeSample.frameGaps.push({ startMs: frameAt - activeSample.started, ms: gap });
+    }
+    frameAt = end;
+    raf = win.requestAnimationFrame(heartbeat);
+  }
+  try {
+    if (initial !== 'pterional') throw new Error('Reload to begin with Pterional selected.');
+    profiler = instrument();
+    const visits = new Map();
+    raf = win.requestAnimationFrame(heartbeat);
+    await new Promise(resolve => win.requestAnimationFrame(resolve));
+    for (const id of sequence) {
+      const button = tab(id);
+      if (!button) throw new Error(`Missing operation tab: ${id}`);
+      status.textContent = `Measuring ${id}…`;
+      const sample = { from: selected(), operation: id, visit: (visits.get(id) || 0) + 1,
+        started: now(), resourceStart: win.performance.now(), programsBefore: programCount(),
+        coagulationTreeBefore: !!atlas.coag.tree, scopes: {}, slowCalls: [], frameGaps: [], maxFrameGapMs: 0 };
+      visits.set(id, sample.visit);
+      const beforeDraws = profiler.draws, beforeScenes = profiler.scenes;
+      activeSample = sample;
+      profiler.begin(sample);
+      const dispatch = now();
+      button.click();
+      sample.clickDispatchMs = now() - dispatch;
+      await profiler.settled(id, beforeDraws, beforeScenes);
+      sample.settledMs = now() - sample.started;
+      sample.programsAfter = programCount();
+      sample.newPrograms = sample.programsAfter - sample.programsBefore;
+      sample.resources = win.performance.getEntriesByType('resource')
+        .filter(r => r.startTime >= sample.resourceStart && r.name.includes('/data/compete/'))
+        .map(r => ({ url: new URL(r.name).pathname, durationMs: r.duration, transferBytes: r.transferSize }));
+      profiler.end(); activeSample = null;
+      delete sample.started; delete sample.resourceStart;
+      result.samples.push(sample);
+      show(result);
+    }
+    status.textContent = 'Complete — JSON is also available as window.operationProfile.';
+  } catch (error) {
+    result.error = String(error);
+    if (activeSample) {
+      activeSample.incomplete = true;
+      delete activeSample.started; delete activeSample.resourceStart;
+      result.samples.push(activeSample);
+    }
+    status.textContent = 'Measurement failed';
+  } finally {
+    activeSample = null;
+    if (raf) win.cancelAnimationFrame(raf);
+    profiler?.restore();
+    if (initial && selected() !== initial) tab(initial)?.click();
+    frame.style.pointerEvents = '';
+    measure.disabled = reload.disabled = false;
+    running = false;
+    show(result);
+  }
+};
+frame.src = '../index.html#compete';
+</script>
+</html>

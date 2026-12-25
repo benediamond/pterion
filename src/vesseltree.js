@@ -82,8 +82,23 @@ export class VesselTree {
     for (let i = 0; i < n; i++) start[i + 1] += start[i];
     const fill = start.slice(0, n);
     each((a, b) => { next[fill[a]++] = b; });
+    // Adjacent triangles contribute the same edge twice; welding can also join an edge's
+    // ends. Keep each neighbour once, in its original order, for every walk that follows.
+    let used = 0;
+    for (let a = 0; a < n; a++) {
+      const from = start[a], end = start[a + 1];
+      start[a] = used;
+      for (let e = from; e < end; e++) {
+        const b = next[e];
+        if (b === a) continue;
+        let j = start[a];
+        while (j < used && next[j] !== b) j++;
+        if (j === used) next[used++] = b;
+      }
+    }
+    start[n] = used;
     this.start = start;
-    this.next = next;
+    this.next = next.slice(0, used);
     // Pieces: a mesh may be several tubes that do not touch.
     const piece = this.piece = new Int32Array(n).fill(-1), stack = [];
     this.pieces = [];
@@ -119,7 +134,9 @@ export class VesselTree {
       if (d > dist[a]) continue;
       last = a;
       for (let e = start[a]; e < start[a + 1]; e++) {
-        const b = next[e], to = d + 1e-5 + this.gap(a, b);
+        const b = next[e];
+        if (dist[b] <= d) continue; // a positive edge cannot improve a nearer point
+        const to = d + 1e-5 + this.gap(a, b);
         if (to < dist[b]) { dist[b] = to; if (prev) prev[b] = a; heap.push(b, to); }
       }
       if (joined && this.joins.has(a)) {
@@ -232,8 +249,10 @@ export class VesselTree {
         if (d > dist.get(a)) continue;
         last = a;
         for (let e = this.start[a]; e < this.start[a + 1]; e++) {
-          const b = this.next[e], to = d + 1e-5 + this.gap(a, b);
-          if (!(dist.get(b) <= to)) { dist.set(b, to); prev.set(b, a); heap.push(b, to); }
+          const b = this.next[e], before = dist.get(b);
+          if (before <= d) continue;
+          const to = d + 1e-5 + this.gap(a, b);
+          if (!(before <= to)) { dist.set(b, to); prev.set(b, a); heap.push(b, to); }
         }
       }
       return { dist, prev, last, long: dist.get(last) };
@@ -360,7 +379,10 @@ export class VesselTree {
     }
     // What can no longer be reached.
     if (this.pieces[s.piece].rooted) {
-      const mine = new Set(out), now = this.fed((k) => gone[k]), before = this.fed((k) => gone[k] && !mine.has(k));
+      // Separate kinds never join: closing an artery cannot alter a vein's or nerve's supply.
+      const kind = this.vessels[s.vessel].kind;
+      const roots = this.roots.filter((k) => this.vessels[nodes[k].vessel].kind === kind);
+      const mine = new Set(out), now = this.fed((k) => gone[k], roots), before = this.fed((k) => gone[k] && !mine.has(k), roots);
       // (What was cut off already, along a vein that flows either way, had stayed, and does.)
       for (const q of nodes) if (!now[q.id] && before[q.id]) take(q.id);
     } else {
@@ -370,8 +392,8 @@ export class VesselTree {
     return out;
   }
   /** Per slice, whether there is a way to it from a root when those that are `shut` are not to be passed. */
-  fed(shut) {
-    const { nodes } = this, fed = new Uint8Array(nodes.length), walk = this.roots.filter((k) => !shut(k));
+  fed(shut, roots = this.roots) {
+    const { nodes } = this, fed = new Uint8Array(nodes.length), walk = roots.filter((k) => !shut(k));
     for (const k of walk) fed[k] = 1;
     while (walk.length) for (const b of nodes[walk.pop()].beside) if (!fed[b] && !shut(b)) { fed[b] = 1; walk.push(b); }
     return fed;

@@ -135,6 +135,8 @@ body:not(.watching) #player { display: none; }
   transition: opacity .2s ease;
 }
 #approach-canvas.on + .approach-loading { opacity: 0; }
+#approach-canvas.preparing { opacity: .45; }
+#approach-canvas.preparing + .approach-loading { opacity: 1; }
 .approach-stage .stage-reticle { z-index: 2; }
 .approach-badge {
   position: absolute; left: 20px; bottom: 18px; z-index: 2; padding: 3px 8px; pointer-events: none;

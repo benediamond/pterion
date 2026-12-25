@@ -54,22 +54,51 @@ export class Coagulation {
   }
   get active() { return this.marks.length > 0; }
 
-  /** The tree takes about half a second to work out, so it waits until it is needed. */
-  ready() {
-    if (this.tree) return this.tree;
-    this.whole = this.parts.map((p) => {
+  /** Keep the original meshes once, shared by synchronous and background preparation. */
+  descriptors() {
+    this.whole ||= this.parts.map((p) => {
       const g = p.mesh.geometry;
       return { position: g.attributes.position, normal: g.attributes.normal, index: g.index, bvh: p.bvh || null };
     });
     // A large one with a zone is a branch all the same (the oculomotor nerve's, in the orbit).
-    this.tree = new VesselTree(this.parts.map((p, k) => ({
+    return this.parts.map((p, k) => ({
       kind: p.kind, group: p.group, system: INNER.test(p.group), rank: p.large && !p.zone ? 0 : FIRM.test(p.name) ? 1 : 2,
       root: p.kind === 'nerve' ? p.large && !p.zone && BRAINSTEM : ROOT.test(p.name), firm: FIRM.test(p.name), circle: CIRCLE.test(p.name), either: EITHER.test(p.name), outward: FORKED.test(p.id), toSinus: TO_SINUS.test(p.name),
       sinus: p.group === 'Dural venous sinuses', feeds: p.group === 'Cortical veins' || p.group === 'Deep cerebral veins', side: (/\b(left|right)\b/i.exec(p.name) || [''])[0].toLowerCase(),
       layer: p.kind !== 'artery' ? null : ON_DURA.test(p.name) ? 'dura' : CEREBRAL.test(p.group) ? 'brain' : CEREBELLAR.test(p.name) ? 'cerebellum' : null,
       pos: this.whole[k].position.array, idx: this.whole[k].index.array, thick: (i) => this.thick(k, i),
-    })));
+    }));
+  }
+
+  /** Synchronous fallback for a tool contact that needs the tree immediately. */
+  ready() {
+    this.tree ||= new VesselTree(this.descriptors());
     return this.tree;
+  }
+
+  /** Build the same tree off the main thread before a preview or tool needs it. */
+  prepare() {
+    if (this.tree) return Promise.resolve(this.tree);
+    if (this.preparing) return this.preparing;
+    let worker;
+    this.preparing = new Promise((resolve, reject) => {
+      const vessels = this.descriptors();
+      worker = new Worker(new URL('./vesseltree-worker.js', import.meta.url), { type: 'module' });
+      worker.onerror = (event) => { event.preventDefault(); reject(new Error(event.message || 'Vessel preparation failed')); };
+      worker.onmessageerror = () => reject(new Error('Vessel preparation could not be received'));
+      worker.onmessage = ({ data }) => {
+        // A synchronous tool contact may have finished first and already changed the tree.
+        if (!this.tree) {
+          data.vessels.forEach((v, k) => { v.pos = vessels[k].pos; v.idx = vessels[k].idx; v.thick = vessels[k].thick; });
+          this.tree = Object.setPrototypeOf(data, VesselTree.prototype);
+        }
+        resolve(this.tree);
+      };
+      // Transfer copies, never the live mesh buffers (many views share the whole atlas).
+      const input = vessels.map(({ thick, ...v }) => ({ ...v, pos: v.pos.slice(), idx: v.idx.slice() }));
+      worker.postMessage(input, input.flatMap((v) => [v.pos.buffer, v.idx.buffer]));
+    }).finally(() => { worker?.terminate(); this.preparing = null; });
+    return this.preparing;
   }
 
   /** From a vertex straight through the tube to the wall across from it, mm. 0 if there is none. */

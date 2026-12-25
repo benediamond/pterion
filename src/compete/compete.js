@@ -334,6 +334,7 @@ function stopPreviewLoop() {
 function cancelPreview() {
   previewToken++;
   stopPreviewLoop();
+  $('#approach-canvas')?.classList.remove('preparing');
   if (previewSession) { previewSession.close(); previewSession = null; }
 }
 
@@ -484,6 +485,8 @@ function prewarmOps() {
       if (document.body.dataset.screen !== 'compete' || active()) break;
       const otherOp = await operation(other).catch(() => null);
       if (otherOp && previewSession && document.body.dataset.screen === 'compete' && !active()) {
+        // Build immutable vessel connectivity off-thread, without changing the displayed cut.
+        if (otherOp.opening?.closed?.length) atlas.coag.prepare().catch(() => {});
         await idleYield(150);
         if (previewSession && document.body.dataset.screen === 'compete' && !active()) {
           const b = opPreviewBox(atlas.carve, otherOp);
@@ -505,13 +508,22 @@ async function showApproachPreview(id) {
   if (!out) return;
   const mine = ++previewToken;
   stopPreviewLoop();
+  out.classList.remove('preparing');
   previewSettled = new Promise((r) => { resolvePreviewSettled = r; });
   try {
     const [op] = await Promise.all([operation(id), atlas.ready]);
+    if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') return;
+    if (op.opening?.closed?.length && !atlas.coag.tree) {
+      $('#approach-loading').textContent = 'Preparing preview…';
+      out.classList.add('preparing');
+      // A failed/unsupported worker leaves the existing synchronous replay available.
+      await atlas.coag.prepare().catch(() => {});
+    }
     if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') {
       if (mine === previewToken) stopPreviewLoop();
       return;
     }
+    out.classList.remove('preparing');
     const ctx = out.getContext('2d');
     const to = PREVIEW_VIEWS[id] || op.view;
     const from = previewPose
@@ -564,6 +576,8 @@ async function showApproachPreview(id) {
   } catch (err) {
     console.warn(`No preview for ${id}`, err);
     if (mine === previewToken) stopPreviewLoop();
+  } finally {
+    if (mine === previewToken) out.classList.remove('preparing');
   }
 }
 

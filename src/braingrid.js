@@ -87,22 +87,24 @@ export class BrainGrid {
     return interiorCrossings(p.bvh, ox, y, z, this.crossings);
   }
 
-  /** Work out one column of cells (its number is y + z * ny), if it has not been done. */
-  column(key) {
+  /** Prepare a column, or just its displayed x span. Only full columns satisfy tool queries. */
+  column(key, x0 = 1, x1 = this.vol.nx - 2) {
     if (this.filled[key]) return;
-    this.filled[key] = 1;
     const v = this.vol, y = key % v.ny, z = (key / v.ny) | 0;
+    this.filled[key] = x0 === 1 && x1 === v.nx - 2 ? 1 : 0;
     if (y < 1 || z < 1 || y > v.ny - 2 || z > v.nz - 2) return; // the outer layer stays empty
     const row = y * v.nx + z * v.nx * v.ny, ox = v.min.x - 1;
     const cy = v.min.y + (y + 0.5) * VOXEL, cz = v.min.z + (z + 0.5) * VOXEL;
+    const cx0 = v.min.x + (x0 + 0.5) * VOXEL, cx1 = v.min.x + (x1 + 0.5) * VOXEL;
     for (const b of this.columns(y, z)) {
       const p = this.parts[b], g = p.mesh.geometry, bb = g.boundingBox;
+      if (cx1 < bb.min.x - 0.1 || cx0 > bb.max.x + 0.1) continue;
       if (cy < bb.min.y - 0.1 || cy > bb.max.y + 0.1 || cz < bb.min.z - 0.1 || cz > bb.max.z + 0.1) continue;
       if (!p.bvh) p.bvh = new MeshBVH(g.attributes.position.array, g.index.array);
       const ts = this.inside(p, ox, cy, cz);
       for (let k = 0; k < ts.length; k += 2) {
         const f0 = (ox + ts[k] - v.min.x) / VOXEL - 0.5, f1 = (ox + ts[k + 1] - v.min.x) / VOXEL - 0.5;
-        const i0 = Math.max(1, Math.ceil(f0)), i1 = Math.min(v.nx - 2, Math.floor(f1));
+        const i0 = Math.max(x0, Math.ceil(f0)), i1 = Math.min(x1, Math.floor(f1));
         for (let i = i0; i <= i1; i++) if (!this.owner[row + i]) this.owner[row + i] = b + 1;
       }
     }
@@ -138,28 +140,32 @@ export class BrainGrid {
     const tsl = this.txN * this.tyN;
     for (let tz = (z0 / TILE) | 0; tz <= ((z1 / TILE) | 0); tz++) {
       for (let ty = (y0 / TILE) | 0; ty <= ((y1 / TILE) | 0); ty++) {
+        // Merge new x tiles into one span, so each y/z column is raycast once.
+        // Prepared gaps already have the same first-part ownership.
+        let ax = nx, bx = -1;
         for (let tx = (x0 / TILE) | 0; tx <= ((x1 / TILE) | 0); tx++) {
           const t = tx + ty * this.txN + tz * tsl;
           if (this.tileDone[t]) continue;
           this.tileDone[t] = 1;
-          const ax = Math.max(1, tx * TILE), bx = Math.min(nx - 2, tx * TILE + TILE - 1);
-          const ay = Math.max(1, ty * TILE), by = Math.min(ny - 2, ty * TILE + TILE - 1);
-          const az = Math.max(1, tz * TILE), bz = Math.min(nz - 2, tz * TILE + TILE - 1);
-          if (ax > bx || ay > by || az > bz) continue;
-          for (let z = az; z <= bz; z++) {
-            for (let y = ay; y <= by; y++) {
-              this.column(y + z * ny);
-              for (let x = ax, i = ax + y * nx + z * sl; x <= bx; x++, i++) {
-                const o = this.owner[i];
-                to[2 * i] = o ? 255 : 0;
-                to[2 * i + 1] = o ? this.tone[o - 1] : 0;
-              }
+          ax = Math.min(ax, Math.max(1, tx * TILE));
+          bx = Math.max(bx, Math.min(nx - 2, tx * TILE + TILE - 1));
+        }
+        const ay = Math.max(1, ty * TILE), by = Math.min(ny - 2, ty * TILE + TILE - 1);
+        const az = Math.max(1, tz * TILE), bz = Math.min(nz - 2, tz * TILE + TILE - 1);
+        if (ax > bx || ay > by || az > bz) continue;
+        for (let z = az; z <= bz; z++) {
+          for (let y = ay; y <= by; y++) {
+            this.column(y + z * ny, ax, bx);
+            for (let x = ax, i = ax + y * nx + z * sl; x <= bx; x++, i++) {
+              const o = this.owner[i];
+              to[2 * i] = o ? 255 : 0;
+              to[2 * i + 1] = o ? this.tone[o - 1] : 0;
             }
           }
-          if (ax < dx0) dx0 = ax; if (bx > dx1) dx1 = bx;
-          if (ay < dy0) dy0 = ay; if (by > dy1) dy1 = by;
-          if (az < dz0) dz0 = az; if (bz > dz1) dz1 = bz;
         }
+        if (ax < dx0) dx0 = ax; if (bx > dx1) dx1 = bx;
+        if (ay < dy0) dy0 = ay; if (by > dy1) dy1 = by;
+        if (az < dz0) dz0 = az; if (bz > dz1) dz1 = bz;
       }
     }
     if (dx1 < 0) return;

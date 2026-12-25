@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pterion live vessel equivalence</title>
+<style>
+  body { margin: 0; font: 14px system-ui; background: #f5f3ec; color: #242424; }
+  header { padding: 16px; border-bottom: 1px solid #ccc; }
+  button { font: inherit; padding: 8px 14px; margin-right: 12px; }
+  p { margin-bottom: 0; }
+  main { display: grid; grid-template-columns: 55% 45%; height: 78vh; }
+  iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
+  pre { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+</style>
+<header>
+  <button id="run" disabled>Check actual atlas</button>
+  <strong id="status" role="status">Loading anatomy…</strong>
+  <p>Local diagnostic: frozen original versus current VesselTree. Independent trees and mesh containers; no viewer cuts are changed.</p>
+</header>
+<main><iframe id="specimen" title="Atlas used for comparison"></iframe><pre id="output">Waiting for atlas.ready.</pre></main>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.min.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { VesselTree } from '../src/vesseltree.js';
+import { VesselTree as Reference } from './vesseltree-reference.js';
+import { Coagulation } from '../src/bipolar.js';
+
+const frame = document.querySelector('#specimen'), button = document.querySelector('#run');
+const status = document.querySelector('#status'), output = document.querySelector('#output');
+let atlas;
+const paint = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+function equal(a, b, path) {
+  if (Object.is(a, b)) return;
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') throw Error(`${path}: ${a} !== ${b}`);
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (a.constructor.name !== b.constructor.name || a.length !== b.length) throw Error(`${path}: typed-array shape differs`);
+    for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) throw Error(`${path}[${i}]: ${a[i]} !== ${b[i]}`);
+    return;
+  }
+  // Maps and sets contain numeric point/slice IDs; insertion order is irrelevant here.
+  if (a instanceof Map && b instanceof Map) return equal([...a].sort((x, y) => x[0] - y[0]), [...b].sort((x, y) => x[0] - y[0]), path);
+  if (a instanceof Set && b instanceof Set) return equal([...a].sort((x, y) => x - y), [...b].sort((x, y) => x - y), path);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) throw Error(`${path}: array length ${a.length} !== ${b.length}`);
+    for (let i = 0; i < a.length; i++) equal(a[i], b[i], `${path}[${i}]`);
+    return;
+  }
+  const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+  equal(ak, bk, `${path}.keys`);
+  for (const k of ak) equal(a[k], b[k], `${path}.${k}`);
+}
+frame.addEventListener('load', async () => {
+  button.disabled = true;
+  try {
+    atlas = frame.contentWindow.atlas;
+    if (!atlas) throw Error('Serve the repository over HTTP so the iframe is same-origin.');
+    await atlas.ready;
+    status.textContent = 'Ready';
+    button.disabled = false;
+  } catch (error) { status.textContent = 'FAIL: loading'; output.textContent = String(error.stack || error); }
+});
+
+button.onclick = async () => {
+  button.disabled = true;
+  const result = { pass: false, timings: {}, checked: [] };
+  window.vesselCheck = result;
+  const report = () => { output.textContent = JSON.stringify(result, null, 2); };
+  const time = (name, fn) => {
+    const started = performance.now();
+    try { return fn(); } finally { result.timings[name] = +(performance.now() - started).toFixed(2); }
+  };
+  const phase = async name => { status.textContent = name; report(); await paint(); };
+  const isolated = [];
+  try {
+    await phase('Reading actual atlas…');
+    // ready() may populate immutable topology caches, but does not make or save cuts.
+    const source = time('sourceReadyMs', () => atlas.coag.ready());
+    const sourceMarks = atlas.coag.marks.map(m => [...m]), sourceGone = source.gone.slice();
+    const fields = 'kind group system rank root firm circle either outward toSinus sinus feeds side layer pos idx thick'.split(' ');
+    const inputs = () => source.vessels.map(v => Object.fromEntries(fields.map(k => [k, v[k]])));
+    await phase('Building frozen reference…');
+    const before = time('referenceTreeMs', () => new Reference(inputs()));
+    await phase('Building current tree…');
+    const after = time('currentTreeMs', () => new VesselTree(inputs()));
+    result.counts = { vessels: after.vessels.length, weldedPoints: after.n, slices: after.nodes.length,
+      referenceEdges: before.next.length, currentEdges: after.next.length };
+    await phase('Comparing complete topology…');
+    time('topologyComparisonMs', () => {
+      for (const key of ['n', 'xyz', 'of', 'piece', 'dist', 'prev', 'node', 'pieces', 'joins', 'nodes', 'roots']) {
+        equal(after[key], before[key], key);
+        result.checked.push(key);
+      }
+      for (let k = 0; k < after.vessels.length; k++) for (const key of ['at', 'vert', 'first', 'end']) equal(after.vessels[k][key], before.vessels[k][key], `vessels[${k}].${key}`);
+    });
+    const response = await fetch('../data/compete/temporal-lobectomy-opening.json', { cache: 'no-cache' });
+    if (!response.ok) throw Error(`Opening fetch: HTTP ${response.status}`);
+    const { closed: marks } = await response.json();
+    if (!Array.isArray(marks) || !marks.length) throw Error('The temporal opening has no recorded vessel marks.');
+    const byId = new Map(atlas.coag.parts.map((p, k) => [p.id, k]));
+    function applyMark(tree, m) {
+      const k = byId.get(m[0]);
+      if (k === undefined || !Number.isInteger(m[1]) || m[1] < 0 || m[1] >= tree.vessels[k].pos.length / 3) return [];
+      const id = tree.sliceAt(k, m[1]);
+      if (m[2] !== 'fold') return tree.coagulate(id, m[2] === 'cut');
+      if (tree.gone[id]) return [];
+      tree.gone[id] = 1;
+      return [id];
+    }
+    await phase('Replaying each recorded mark…');
+    time('eachMarkComparisonMs', () => {
+      for (let i = 0; i < marks.length; i++) {
+        equal(applyMark(after, marks[i]), applyMark(before, marks[i]), `mark[${i}].orderedGoneIds`);
+        equal(after.gone, before.gone, `mark[${i}].gone`);
+      }
+      equal(after.nodes, before.nodes, 'nodesAfterWidthMeasurements');
+    });
+    result.checked.push(`${marks.length} marks: ordered gone IDs, gone state, measured widths`);
+    const expectedGone = after.gone.slice();
+    // Each replay owns its geometry containers. redraw() replaces attributes; it never
+    // writes the source position/normal/index arrays or the viewer's geometry object.
+    function replay(tree) {
+      tree.gone.fill(0);
+      const parts = atlas.coag.parts.map((p, k) => {
+        const w = atlas.coag.whole[k], geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', w.position);
+        geometry.setAttribute('normal', w.normal);
+        geometry.setIndex(w.index);
+        const part = { ...p, gone: false, bvh: w.bvh, mesh: new THREE.Mesh(geometry) };
+        isolated.push(part);
+        return part;
+      });
+      const coag = new Coagulation(parts);
+      coag.whole = atlas.coag.whole.map(w => ({ ...w }));
+      coag.tree = tree;
+      coag.apply(marks);
+      return coag;
+    }
+    await phase('Comparing replayed meshes…');
+    const oldReplay = time('referenceReplayMs', () => replay(before));
+    const newReplay = time('currentReplayMs', () => replay(after));
+    time('meshComparisonMs', () => {
+      equal(newReplay.marks, oldReplay.marks, 'acceptedMarks');
+      equal(after.gone, before.gone, 'replayedGone');
+      equal(after.gone, expectedGone, 'batchVersusSequentialGone');
+      for (let k = 0; k < newReplay.parts.length; k++) {
+        const p = newReplay.parts[k], q = oldReplay.parts[k];
+        equal(p.gone, q.gone, `${p.id}.gone`);
+        for (const attr of ['position', 'normal']) equal(p.mesh.geometry.attributes[attr].array, q.mesh.geometry.attributes[attr].array, `${p.id}.${attr}`);
+        equal(p.mesh.geometry.index.array, q.mesh.geometry.index.array, `${p.id}.index`);
+      }
+      equal(atlas.coag.marks, sourceMarks, 'viewerMarksUnchanged');
+      equal(source.gone, sourceGone, 'viewerGoneUnchanged');
+    });
+    result.checked.push('replay marks, all final mesh positions/normals/indices, part gone flags', 'viewer marks and gone state unchanged');
+    result.acceptedMarks = newReplay.marks.length;
+    result.goneSlices = after.gone.reduce((sum, n) => sum + n, 0);
+    result.pass = true;
+    status.textContent = 'PASS — actual atlas and temporal opening are exactly equivalent';
+  } catch (error) {
+    result.error = String(error.stack || error);
+    status.textContent = 'FAIL — see exact difference';
+  } finally {
+    for (const p of isolated) { p.mesh.geometry.dispose(); p.mesh.material.dispose(); }
+    report();
+    button.disabled = false;
+  }
+};
+frame.src = '../index.html#train';
+</script>
+</html>

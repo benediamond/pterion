@@ -126,6 +126,32 @@ export class BrainGrid {
     return !!this.partAt(i) && v.data[i] <= 127;
   }
 
+  /** Prepare displayed cells between yields; false cancels without invalidating completed work. */
+  async prepare(renderer, box, yieldFn) {
+    const v = this.vol, axes = ['x', 'y', 'z'];
+    const lo = axes.map(a => Math.max(1, box[`${a}0`] - 3));
+    const hi = axes.map(a => Math.min(v[`n${a}`] - 2, box[`${a}1`] + 3));
+    if (lo.some((n, i) => n > hi[i])) return true;
+    const first = lo.map(n => Math.floor(n / TILE) * TILE);
+    const last = hi.map(n => Math.floor(n / TILE) * TILE + TILE - 1);
+    const bounds = new THREE.Box3(
+      new THREE.Vector3(...axes.map((a, i) => v.min[a] + (Math.max(1, first[i]) + 0.5) * VOXEL - 0.1)),
+      new THREE.Vector3(...axes.map((a, i) => v.min[a] + (Math.min(v[`n${a}`] - 2, last[i]) + 0.5) * VOXEL + 0.1)),
+    );
+    for (const p of this.parts) {
+      const g = p.mesh.geometry;
+      if (p.bvh || !bounds.intersectsBox(g.boundingBox)) continue;
+      if (await yieldFn() === false) return false;
+      p.bvh ||= new MeshBVH(g.attributes.position.array, g.index.array);
+    }
+    for (let z = first[2]; z <= last[2]; z += TILE) {
+      if (await yieldFn() === false) return false;
+      // Undo showSolid's three-cell padding so each call covers exactly one tile slab.
+      this.showSolid(renderer, { ...box, z0: z + 3, z1: z + TILE - 4 });
+    }
+    return true;
+  }
+
   /**
    * Fill the texture the walls are drawn from over a box of cells (and a margin), as far as it has
    * not been filled, and send what changed to the GPU.

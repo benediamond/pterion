@@ -323,6 +323,7 @@ const idleYield = (ms = 80) => new Promise((resolve) => {
 const PREVIEW_W = 1200, PREVIEW_H = 600;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cutCache = new Map(); // op.id -> { box, data } precomputed fleck-free carve sub-volume
+const preparations = new Map();
 let previewToken = 0, previewRaf = 0, previewSession = null, previewPose = null, previewOp = null;
 let previewSettled = Promise.resolve(), resolvePreviewSettled = null;
 
@@ -338,11 +339,11 @@ function cancelPreview() {
   if (previewSession) { previewSession.close(); previewSession = null; }
 }
 
-function opPreviewBox(carve, op) {
+function opPreviewBox(carve, op, stroke = op.opening?.bone) {
   const nx = carve.nx, ny = carve.ny, nz = carve.nz, sl = nx * ny;
   let x0 = nx, y0 = ny, z0 = nz, x1 = 0, y1 = 0, z1 = 0;
-  if (op.opening) {
-    const s = op.opening.bone;
+  if (stroke) {
+    const s = stroke;
     for (let at = 0; at < s.length;) {
       const i = s[at] + s[at + 1] * 256 + s[at + 2] * 65536 + s[at + 3] * 16777216, n = s[at + 4];
       at += 5 + n;
@@ -474,6 +475,18 @@ function blendPose(a, b, e) {
 }
 
 let prewarmingCuts = false;
+function preparePreview(op) {
+  if (!op.opening?.brain) return Promise.resolve();
+  if (!preparations.has(op.id)) {
+    const box = opPreviewBox(atlas.resect, op, op.opening.brain);
+    preparations.set(op.id, Promise.all([
+      atlas.coag.prepare().catch(() => {}), // synchronous replay remains available without workers
+      box && atlas.brainGrid.prepare(atlas.renderer, box, () => new Promise((resolve) => setTimeout(resolve, 0))),
+    ]).catch((error) => { preparations.delete(op.id); throw error; }));
+  }
+  return preparations.get(op.id);
+}
+
 function prewarmOps() {
   if (prewarmingCuts) return;
   prewarmingCuts = true;
@@ -485,8 +498,8 @@ function prewarmOps() {
       if (document.body.dataset.screen !== 'compete' || active()) break;
       const otherOp = await operation(other).catch(() => null);
       if (otherOp && previewSession && document.body.dataset.screen === 'compete' && !active()) {
-        // Build immutable vessel connectivity off-thread, without changing the displayed cut.
-        if (otherOp.opening?.closed?.length) atlas.coag.prepare().catch(() => {});
+        // Prepare immutable anatomy without changing the displayed cut.
+        preparePreview(otherOp).catch(() => {});
         await idleYield(150);
         if (previewSession && document.body.dataset.screen === 'compete' && !active()) {
           const b = opPreviewBox(atlas.carve, otherOp);
@@ -513,11 +526,10 @@ async function showApproachPreview(id) {
   try {
     const [op] = await Promise.all([operation(id), atlas.ready]);
     if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') return;
-    if (op.opening?.closed?.length && !atlas.coag.tree) {
+    if (op.opening?.brain) {
       $('#approach-loading').textContent = 'Preparing preview…';
       out.classList.add('preparing');
-      // A failed/unsupported worker leaves the existing synchronous replay available.
-      await atlas.coag.prepare().catch(() => {});
+      await preparePreview(op);
     }
     if (mine !== previewToken || id !== chosen || document.body.dataset.screen !== 'compete') {
       if (mine === previewToken) stopPreviewLoop();

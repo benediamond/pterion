@@ -888,7 +888,7 @@ export function wallMaterial(maskOn, maskId = 0, tint = 0xffffff, tintAmount = 0
         float pores = smoothstep(0.52, 0.7, wNoise(p * 1.9));
         vec3 base = mix(uColor, uDeep, 0.55 * pores) * (0.9 + 0.2 * wNoise(p * 0.35));
         base = mix(base, uTint, uTintAmount);
-        float light = 0.26 + 0.6 * max(dot(n, uKeyDir), 0.0) + 0.38 * max(dot(n, dir), 0.0);
+        float light = 0.55 + 0.25 * max(dot(n, uKeyDir), 0.0) + 0.35 * max(dot(n, dir), 0.0); // flat, as in lighting.js
         gl_FragColor = vec4(base * light, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -1106,8 +1106,8 @@ export function brainWallMaterial(maskOn) {
           vec3 q = p + normalize(n + o) * 3.0;
           occ += (brainAt(q).r > 0.5 && cutAt(q) < 0.5) ? 1.0 : 0.0;
         }
-        float ao = 1.0 - 0.11 * occ;
-        float light = 0.3 + 0.55 * max(dot(n, uKeyDir), 0.0) + 0.3 * max(dot(n, dir), 0.0);
+        float ao = 1.0 - 0.05 * occ;
+        float light = 0.55 + 0.25 * max(dot(n, uKeyDir), 0.0) + 0.3 * max(dot(n, dir), 0.0);
         float sheen = 0.12 * pow(max(dot(n, normalize(uKeyDir + dir)), 0.0), 24.0);
         gl_FragColor = vec4(base * light * ao + sheen * ao, 1.0);
         #include <tonemapping_fragment>

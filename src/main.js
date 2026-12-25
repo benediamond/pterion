@@ -79,7 +79,7 @@ const VESSEL_LAYER = 1;
 camera.layers.enable(VESSEL_LAYER);
 scene.add(camera);
 
-const lighting = createLighting(renderer, scene, LOW_POWER);
+const lighting = createLighting(renderer, scene, camera, LOW_POWER);
 const keyLight = lighting.key;
 
 // The browser can take the graphics context away: on a phone when graphics memory runs short, or
@@ -1598,12 +1598,10 @@ function setSizes(keys, on) {
   }
 }
 // Bone stops casting shadows when it is see-through (no solid shadow on the vessels inside)
-// and when a cut is open (no hard shadow edge across the exposed interior). The front fill
-// comes up with the cut to help illuminate the exposed interior.
+// and when a cut is open (no hard shadow edge across the exposed interior).
 function syncBoneShadows() {
   const cast = state.boneOpacity >= 1 && !state.section.on;
   for (const p of parts) if (p.kind === 'bone') p.mesh.castShadow = cast;
-  lighting.setSection(state.section.on);
   invalidateShadows();
 }
 

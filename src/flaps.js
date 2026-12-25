@@ -14,6 +14,8 @@
 const SNAP = 2;     // mm: a cut that ends this near another one, or its own start, is taken to meet it
 const STUB = 3;     // mm: a free end that sticks out this little past a junction is an overshoot, not a limb
 const BULGE = 3;    // mm: a flap has to stand this far off its hinge, or the cut is a slit
+const BOW = 0.2;    // but across a short hinge, as in the sella, this share of the hinge's length will do,
+const LEAST = 1.2;  // mm: down to this, a little more than the width of the slit
 const MERGE = 0.05; // mm: crossings this close together are one
 
 export function flapRegions(input) {
@@ -50,7 +52,7 @@ function onSegment(p, a, b) {
 function snapEnds(lines) {
   for (let i = 0; i < lines.length; i++) {
     for (const atEnd of [false, true]) {
-      const L = lines[i], p = atEnd ? L[L.length - 1] : L[0];
+      const L = lines[i], p = atEnd ? L[L.length - 1] : L[0], other = atEnd ? L[0] : L[L.length - 1];
       let best = null;
       for (let j = 0; j < lines.length; j++) {
         const M = lines[j];
@@ -68,6 +70,8 @@ function snapEnds(lines) {
         for (let k = 0; k + 1 < M.length; k++) {
           if (j === i && (atEnd ? k >= M.length - 1 - skip : k < skip)) continue;
           const q = onSegment(p, M[k], M[k + 1]);
+          // Not back to where its other end is: a short stroke that carries a cut on would fold up on itself.
+          if (j !== i && Math.hypot(q[0] - other[0], q[1] - other[1]) < q[2]) continue;
           if (q[2] < SNAP && (!best || q[2] < best[2])) best = q;
         }
       }
@@ -209,7 +213,8 @@ function faces(nodes, edges) {
       const a0 = span[0], a1 = span[span.length - 1];
       let bulge = 0;
       for (const p of span) bulge = Math.max(bulge, offHinge(p, a0, a1));
-      if (bulge >= BULGE && span.length >= 3) regions.push(span);
+      const enough = Math.min(BULGE, Math.max(LEAST, BOW * Math.hypot(a1[0] - a0[0], a1[1] - a0[1])));
+      if (bulge >= enough && span.length >= 3) regions.push(span);
     }
   }
   return regions;

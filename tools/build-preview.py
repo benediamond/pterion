@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = "https://raw.githubusercontent.com/DiamondJM/pterion/7eb433ce202b48f34b03e48c2a15e98a48af4861/"
+UPSTREAM = "https://raw.githubusercontent.com/DiamondJM/pterion/31f6933925fbc87a0b87c47bbad884e4f4dd1a4e/"
 REQUIRED = ["data/atlas.bin", "data/splash.jpg", "data/turn.jpg", *(
     f"data/compete/{name}-opening.bin" for name in ("pterional", "orbitozygomatic", "far-lateral"))]
 
@@ -90,9 +90,17 @@ BOOT = r"""
   };
   for (const image of document.querySelectorAll('[data-preview-src]')) image.src = imageURL(image.dataset.previewSrc);
   const imports = {};
+  const moduleURL = source => URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  // Workers do not inherit the document's import map. Give this pure-module dependency
+  // its own blob URL, then embed the worker URL in the module that starts it.
+  const treeName = '@pterion/src/vesseltree.js';
+  imports[treeName] = moduleURL(bundle.modules['src/vesseltree.js']);
+  const workerURL = moduleURL(bundle.modules['src/vesseltree-worker.js']
+    .replaceAll(treeName, imports[treeName]));
   for (const [path, original] of Object.entries(bundle.modules)) {
-    const source = original.replace(/(['"])data\/turn\.jpg\1/g, () => JSON.stringify(imageURL('data/turn.jpg')));
-    imports['@pterion/' + path] = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const source = original.replace(/(['"])data\/turn\.jpg\1/g, () => JSON.stringify(imageURL('data/turn.jpg')))
+      .replace("new URL('./vesseltree-worker.js', import.meta.url)", JSON.stringify(workerURL));
+    imports['@pterion/' + path] ||= moduleURL(source);
   }
   const map = document.createElement('script');
   map.type = 'importmap'; map.textContent = JSON.stringify({ imports });

@@ -143,7 +143,8 @@ go, the cuts made so far are read together: the ends of a C or a U are joined by
 and the flap inside it is reflected and hidden. A straight cut is only a slit. A second cut across
 it makes a cruciate opening: the four triangles between the limbs are reflected. A cut that closes
 on itself removes what it encloses. A flap has to stand at least 3 mm off the line joining its ends
-(`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit. The blade goes straight through the dura, however
+(`BULGE` in `src/flaps.js`), so a slightly curved straight cut stays a slit; where that line is under 15 mm long, as in the
+sella, a fifth of its length is enough, down to 1.2 mm (`BOW`, `LEAST`). The blade goes straight through the dura, however
 slantwise it is seen. After each stroke, dura that is cut off all the way round goes, whether by cuts or by the edges of
 openings already there (`src/durascraps.js`). The knife works on dura
 you can see, with no bone or brain in front of it. A stroke stays on the sheet it began on: it does not go through its own
@@ -461,6 +462,8 @@ Only the owner can read either, signed in, on My Account (`src/compete/owner.js`
                          choroidal fissure, after open 7-tesla angiograms
     tools/build_seams.py  lays the pia that was missing where parts of the brain touch across a fissure: the lobes against
                          the brainstem and cerebellum, and white matter that lies bare in the Sylvian fissure
+    tools/build_sella.py  lays the dura of the sella and the dorsum on the bone, and seats the pituitary in it
+    tools/build_optic.py  makes the optic nerves, chiasm and tracts one body, still in its six named parts
     tools/scan_fit.py    measures the brain against MRI scans, and makes tools/scan_fit.npz, which
                          build_deep.py and build_brain.py use, and tools/stem_fit.npz, for build_stem.py
     tools/build_orbits.py  works out data/orbits.json from the atlas
@@ -489,9 +492,11 @@ some minutes. Run it in this order:
     python3 tools/build_plexus.py data
     python3 tools/build_choroidal.py data
     python3 tools/build_seams.py data
+    python3 tools/build_sella.py data
+    python3 tools/build_optic.py data
     python3 tools/build_compete.py temporal-lobectomy
 
-`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py` and `build_seams.py` run once only, on a freshly built atlas. The zones have to be worked out before
+`build_deep.py`, `build_stem.py`, `build_layers.py`, `build_diaphragm.py`, `build_sinuses.py`, `build_caudate.py`, `build_under.py`, `build_surface.py`, `build_plexus.py`, `build_choroidal.py`, `build_seams.py`, `build_sella.py` and `build_optic.py` run once only, on a freshly built atlas. The zones have to be worked out before
 `build_layers.py`, because it presses grooves into the brain that the zone of the sphenoid ridge would follow. The temporal lobectomy's are
 worked out again at the end, from the finished brain.
 
@@ -505,7 +510,7 @@ rebuild that leaves the bone alone, put them back with `git checkout data/compet
 
 `src/tissue.js` shares one 32 KiB surface-detail volume across the anatomy. Bone stays matte; brain and vessels have a thin clearcoat. Detail fades below pixel size and changes shading only. The existing clipping, selection and tool geometry remain in use.
 
-`src/lighting.js` prefilters a compact HDR environment once. Patient-fixed panels provide broad reflections and a directional key casts shadows; camera movement shifts the wet highlights without idle animation or additional frame passes. Tissue colors and finishes are display approximations, not calibrated clinical measurements.
+`src/lighting.js` prefilters a compact HDR environment once. The light is kept flat, so that no region is dim from any side: most of it is ambient or travels with the camera, like a microscope's. The patient-fixed key casts the shadows and is weak, so they only model the surface; its strength sets how dark they get. The walls of cut bone and brain are lit by their own shaders (`light` in `src/carve.js`), kept in step by hand. Tissue colors and finishes are display approximations, not calibrated clinical measurements.
 
 Run `node tools/test-loading.mjs`, `node tools/check-grid.mjs`, `node tools/check-dura.mjs`, and `node tools/check-shaders.mjs` for CPU regression checks. Shader composition checks do not replace browser GPU and visual checks.
 
@@ -674,6 +679,16 @@ Things to know about the data:
   Neurosurgery 2022); other series have means of 6 to 11 mm, and it varies a great deal. The dataset's gland stood
   higher than the rim, and its top is pressed down by up to 1.5 mm. The two intercavernous sinuses now run just under
   the front and back edge and show through as a band. None of this comes from a scan.
+- The dataset's optic nerves, chiasm halves and tracts were six pieces that did not meet, with a gap down the middle of the
+  chiasm. `build_optic.py` joins them into one smooth body and divides that again along shared cuts. Their courses are
+  the dataset's. The chiasm is 15.6 mm wide at its waist (13.6 on average on MRI, range 11.1 to 16.9: Mncube and Goodier
+  2019, PMC6851876), 7.6 from front to back at the middle, and some 5 thick.
+- The dataset's dura hung across the sella as a V, 2 mm thick, over a flat floor of bone: bone of the floor and the
+  dorsum came up inside it, the posterior clinoid processes stood through it, and the gland came out through it in front,
+  behind and below. `build_sella.py` lays its outer face on the bone, and makes it 0.5 mm thick in the sella (in life the
+  floor's is about 0.17 mm: 13 cadavers, Acta Neurochir 2005, doi 10.1007/s00701-005-0513-7), but for the rim, where the
+  diaphragma is let in and the intercavernous sinuses run. The gland is pressed in by up to 2.1 mm, to 12.3 mm wide, 8.0
+  from front to back and 6.1 high.
 - The dataset has no dura over the cavernous sinuses, and nearly half of each lay inside the parahippocampal and
   inferior temporal gyri. `build_layers.py` lays a leaf of dura 0.9 mm thick over each sinus together with the nerves
   in its wall (CN III, IV, V1, V2 and VI; `HELD`), forward to the superior orbital fissure and the foramen rotundum.
